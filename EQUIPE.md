@@ -8,7 +8,7 @@
 ## Les membres
 | Membre | Nom | Matricule |
 |---|---|---|
-| A | A'TATSONE KENGNE BRAYAN | ___ |
+| A | A'TATSONE KENGNE BRAYAN | 25P922 |
 | B | NGIATE KAMNANG INGRID | 25P933 |
 
 Dépôt GitHub public de l'équipe : `github.com/mastermein/Le-songo-o`

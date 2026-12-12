@@ -1,4 +1,4 @@
-# Fiche du jeu : [SONGO-OR]
+# Fiche du jeu : SONGO-OR
 
 **« Le songo'o contre une machine qui calcule ».**
 
@@ -8,7 +8,7 @@
 ## Le joueur qui nous a appris la variante
 Nous avons appris cette variante auprès de *NGIATE KAMNANG INGRID*, un ami qui joue y joue depuis quelques temps.
 
-## But du jeu (en trois lignes)
+## But du jeu
 Le songo'o est un jeu de semailles pour deux joueurs, joué sur un plateau creusé de trous qui contiennent des graines. À tour de rôle, chaque joueur prend les graines d'un de ses trous et les sème dans les trous suivants. Dans notre variante, le but est de capturer plus de graines que l'adversaire.
 
 ## Les règles de notre variante
