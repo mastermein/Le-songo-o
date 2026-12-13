@@ -2,8 +2,6 @@
 # L'équipe et les responsabilités
 
 *Projet de décembre ANI-2053, classe AN2. Sujet AN2-J20 : « Le songo'o contre une machine qui calcule ».*
-*Fichier arrêté le : ___ (semaine 1).*
-
 
 ## Les membres
 | Membre | Nom | Matricule |
