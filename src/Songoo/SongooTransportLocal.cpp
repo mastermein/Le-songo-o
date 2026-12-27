@@ -21,8 +21,8 @@ bool NkSongooTransportLocal::Heberger(uint16 port) {
         mEtat.compare_exchange_strong(attendu, NkEtatTransportLocal::Connecte);
     };
     mReseau->onPeerDisconnected = [this](net::NkPeerId, const char *) {
-        const auto etat = mEtat.load();
-        if (etat != NkEtatTransportLocal::Arrete) mEtat = NkEtatTransportLocal::Perdu;
+        auto attendu = NkEtatTransportLocal::Connecte;
+        mEtat.compare_exchange_strong(attendu, NkEtatTransportLocal::Perdu);
     };
     mEtat = NkEtatTransportLocal::Attente;
     if (mReseau->StartServer(port, 1) != net::NkNetResult::NK_NET_OK) { Arreter(); mEtat = NkEtatTransportLocal::Erreur; return false; }
