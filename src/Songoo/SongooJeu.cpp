@@ -4,6 +4,7 @@
 #include "Songoo/SongooAssets.h"
 #include "Songoo/SongooPolice.h"
 
+#include <cstring>
 #include "NKImage/Core/NkImage.h"
 #include "NKPlatform/NkEnv.h"
 /* #include "NKLogger/NkLog.h" */
@@ -40,7 +41,10 @@ namespace nkentseu {
                     B_RETOUR, B_SONS, B_TAMBOUR, B_MODE_DUO, B_MODE_IA, B_PLEIN_ECRAN, B_QUITTER, B_IA_MOINS, B_IA_PLUS,
                     B_AVENTURE, B_PAGE_PRECEDENTE, B_PAGE_SUIVANTE, B_CARTE, B_ANNULER_TOUR, B_MUSIQUE, B_VOIX,
                     B_DEMANDER_RECOMMENCER, B_CONFIRMER_RECOMMENCER, B_GARDER_PARTIE,
-                    B_ENTRAINEMENT, B_TUTO_PRECEDENT, B_TUTO_SUIVANT, B_TUTO_QUITTER
+                    B_ENTRAINEMENT, B_TUTO_PRECEDENT, B_TUTO_SUIVANT, B_TUTO_QUITTER,
+                    B_LAN_MENU, B_LAN_CREER, B_LAN_JOINDRE, B_LAN_RETOUR, B_LAN_EFFACER, B_LAN_POINT, B_LAN_MANUEL,
+                    B_LAN_PARTIE_0 = 300, B_LAN_PARTIE_1, B_LAN_PARTIE_2, B_LAN_PARTIE_3,
+                    B_LAN_0 = 200, B_LAN_1, B_LAN_2, B_LAN_3, B_LAN_4, B_LAN_5, B_LAN_6, B_LAN_7, B_LAN_8, B_LAN_9
                 };
 
                 // Images d'interface : l'ordre doit suivre kUiNoms ci-dessous ET mUi[18] du .h.
@@ -311,6 +315,10 @@ namespace nkentseu {
 
             NkOptional<int> NkSongooJeu::OnCommandLine(const NkVector<NkString> &args) {
                 for (usize i = 0; i < args.Size(); ++i) {
+                    if (Egal(args[i].CStr(), "--lan-host")) { mLanDemande = 1; }
+                    if (Egal(args[i].CStr(), "--lan-join") && i + 1 < args.Size()) {
+                        mLanDemande = 2; Copier(mLanAdresse, 64, args[++i].CStr());
+                    }
                     if (Egal(args[i].CStr(), "--selftest")) {
                         const int32 echecs = NkSongooBancLancer(&RapportBanc);
                         //logger.Infof("[songoo] banc : %d echec(s)", (int)echecs);
@@ -389,6 +397,10 @@ namespace nkentseu {
             }
 
             void NkSongooJeu::OnShutdown() {
+                mCalculIA.ArreterEtAttendre();
+                mDecouverteLocale.reset();
+                if (mTransportLocal) mTransportLocal->Arreter();
+                mTransportLocal.reset(); mSessionLocal.reset();
                 if (mAudioPret) {
                     audio::AudioEngine::Instance().Shutdown();
                     audio::AudioSample *tous[] = {&mSonDepot, &mSonRamasse, &mSonTambour,
@@ -405,6 +417,7 @@ namespace nkentseu {
             void NkSongooJeu::OnPause() {
                 if (mAppEnPause) return;
                 mAppEnPause = true;
+                if (mCalculLance) mCalculPerime = true;
                 if (mAudioPret) audio::AudioEngine::Instance().PauseAll();
             }
             void NkSongooJeu::OnResume() {
@@ -634,6 +647,13 @@ namespace nkentseu {
             }
 
             void NkSongooJeu::MessageTour() {
+                if (mLanActif) {
+                    if (mLanErreur) Message("Reseau interrompu : retournez au menu", true);
+                    else if (!mLanConnecte) Message("Reseau : attente de connexion...");
+                    else if (mSessionLocal && mSessionLocal->EnAttente()) Message("Confirmation du coup en attente...");
+                    else Message(mPartie.Trait() == mLanJoueur ? "Reseau : a vous de jouer" : "Reseau : tour adverse");
+                    return;
+                }
                 const bool solo = mAventureActive || mOpt.mode == NkModeJeu::NK_CONTRE_IA;
                 if (solo) {
                     Message(mPartie.Trait() == NkSongooJoueur::NK_J1 ? "À vous de jouer" : "Tour de l'IA");
@@ -643,6 +663,7 @@ namespace nkentseu {
             }
 
             void NkSongooJeu::NouvellePartie() {
+                if (mCalculLance) mCalculPerime = true;
                 mPartie.Initialiser();
                 mSemis = Semis();
                 mPeutAnnuler = false;
@@ -655,7 +676,7 @@ namespace nkentseu {
             }
 
             void NkSongooJeu::AnnulerTour() {
-                if (!mPeutAnnuler || !mCoupHumain || mSemis.actif
+                if (mLanActif || !mPeutAnnuler || !mCoupHumain || mSemis.actif
                     || mEcran != NkEcran::NK_PARTIE || mPartie.EstFinie()) { return; }
                 mPartie = mAvantTour;
                 mSemis = Semis();
@@ -666,6 +687,16 @@ namespace nkentseu {
             }
 
             void NkSongooJeu::AllerA(NkEcran e) {
+                if (mEcran == NkEcran::NK_RESEAU && e != NkEcran::NK_RESEAU) {
+                    mDecouverteLocale.reset(); mLanRechercheActive = false;
+                }
+                if (mLanActif && e == NkEcran::NK_MENU) {
+                    mDecouverteLocale.reset();
+                    if (mTransportLocal) mTransportLocal->Arreter();
+                    mTransportLocal.reset(); mSessionLocal.reset();
+                    mLanActif = false; mLanConnecte = false; mLanErreur = false;
+                }
+                if (mCalculLance && e != NkEcran::NK_PARTIE) mCalculPerime = true;
                 if (e == NkEcran::NK_HISTOIRE) { mHisPage = 0; mHisT = 0.f; }
                 if (e == NkEcran::NK_CREDITS)  { mCredY = 0.f; }
                 mEcran = e;
@@ -739,6 +770,15 @@ namespace nkentseu {
                     return;
                 }
                 if (mEcran != NkEcran::NK_PARTIE || mSemis.actif || mPartie.EstFinie()) { return; }
+                if (mLanActif) {
+                    if (mLanErreur || !mLanConnecte || !mSessionLocal || mSessionLocal->EnAttente() || mPartie.Trait() != mLanJoueur) return;
+                    if (!mPartie.CoupLegal(idx)) { Message("Coup impossible", true); return; }
+                    uint8 message[NK_SONGOO_MESSAGE_COUP_TAILLE];
+                    if (!mSessionLocal->Preparer(idx, message, sizeof message) || !mTransportLocal->Envoyer(message, sizeof message)) {
+                        EchecReseau("Envoi impossible : partie interrompue"); return;
+                    }
+                    mLanTrouEnAttente = idx; mLanAttente = 0.f; MessageTour(); return;
+                }
                 if ((mAventureActive || mOpt.mode == NkModeJeu::NK_CONTRE_IA) && mPartie.Trait() == NkSongooJoueur::NK_J2) { return; }
                 if (NkSongooPartie::CampDe(idx) != mPartie.Trait()) { JouerSon(mSonErreur,mOpt.sons,"SFX"); Message("Ce n'est pas votre camp !", true); return; }
                 if (mPartie.Graines(idx) == 0) { JouerSon(mSonErreur,mOpt.sons,"SFX"); Message("Ce trou est vide !", true); return; }
@@ -802,7 +842,12 @@ namespace nkentseu {
                 mPartie.Conclure();
                 // Annuler n'est possible que si c'est le joueur qui vient de jouer,
                 // et seulement tant que le coup suivant n'a pas commence.
-                mPeutAnnuler = mCoupHumain && !mPartie.EstFinie();
+                mPeutAnnuler = !mLanActif && mCoupHumain && !mPartie.EstFinie();
+                if (mLanActif && mSessionLocal) {
+                    uint8 a[NK_SONGOO_ETAT_TAILLE], b[NK_SONGOO_ETAT_TAILLE];
+                    if (!NkSongooEncoderEtat(mPartie, a, sizeof a) || !NkSongooEncoderEtat(mSessionLocal->Partie(), b, sizeof b)
+                        || std::memcmp(a, b, sizeof a) != 0) { EchecReseau("Desynchronisation : partie interrompue"); return; }
+                }
                 // Le didacticiel intercepte AVANT le traitement de fin : la derniere lecon
                 // se termine justement sur une victoire, et ne doit pas ouvrir l'ecran de fin.
                 if (mTutoActif) { TutoApresCoup(); return; }
@@ -834,7 +879,105 @@ namespace nkentseu {
                 JouerSon(mSonTambour, mOpt.sons && mOpt.tambour, "SFX");
             }
 
+            void NkSongooJeu::EchecReseau(const char *message) {
+                mLanErreur = true; mLanConnecte = false; mDecouverteLocale.reset();
+                Message(message, true);
+            }
+
+            void NkSongooJeu::MajDecouverte(float32 dt) {
+                if (!mDecouverteLocale) return;
+                if (mEcran == NkEcran::NK_RESEAU && mLanRechercheActive) {
+                    for (int n = 0; n < 8; ++n) {
+                        char adresse[16] = {}; const int resultat = mDecouverteLocale->Recevoir(adresse, sizeof adresse);
+                        if (resultat < 0) { mLanRechercheActive = false; Copier(mLanStatut, 96, "Recherche interrompue ; saisie manuelle possible."); break; }
+                        if (resultat == 0) break;
+                        int place = -1;
+                        for (int i = 0; i < 4; ++i) if (std::strcmp(mLanParties[i], adresse) == 0) { place = i; break; }
+                        if (place < 0) for (int i = 0; i < 4; ++i) if (!mLanParties[i][0] || mTemps - mLanVues[i] >= 5.f) { place = i; break; }
+                        if (place >= 0) { Copier(mLanParties[place], 16, adresse); mLanVues[place] = mTemps; }
+                    }
+                } else if (mLanActif && !mLanConnecte && !mLanErreur && mLanJoueur == NkSongooJoueur::NK_J1) {
+                    mLanAnnonceTemps += dt;
+                    if (mLanAnnonceTemps >= 1.f) { mLanAnnonceTemps = 0.f; (void)mDecouverteLocale->Annoncer(); }
+                }
+            }
+
+            void NkSongooJeu::MajReseau(float32 dt) {
+                if (mLanErreur || !mTransportLocal || !mSessionLocal) return;
+                const auto etat = mTransportLocal->Etat();
+                if (etat == NkEtatTransportLocal::Perdu || etat == NkEtatTransportLocal::Erreur) {
+                    EchecReseau("Connexion perdue : partie interrompue"); return;
+                }
+                if (etat != NkEtatTransportLocal::Connecte) {
+                    mLanAttente += dt;
+                    if (mLanAttente > 300.f) EchecReseau("Connexion expiree : retournez au menu");
+                    return;
+                }
+                if (!mLanConnecte) { mLanConnecte = true; mLanAttente = 0.f; mDecouverteLocale.reset(); MessageTour(); }
+                if (mSessionLocal->EnAttente()) {
+                    mLanAttente += dt;
+                    if (mLanAttente > 180.f) { EchecReseau("Confirmation expiree : partie interrompue"); return; }
+                }
+                if (mSemis.actif || mEcran != NkEcran::NK_PARTIE) return;
+                uint8 message[NK_SONGOO_MESSAGE_COUP_TAILLE];
+                const int32 taille = mTransportLocal->Recevoir(message, sizeof message);
+                if (taille < 0) { EchecReseau("Message reseau invalide"); return; }
+                if (!taille) return;
+                if (taille == NK_SONGOO_CONFIRMATION_TAILLE) {
+                    if (mLanTrouEnAttente < 0 || !mSessionLocal->Confirmer(message, taille)) {
+                        EchecReseau("Confirmation invalide"); return;
+                    }
+                    const int32 trou = mLanTrouEnAttente; mLanTrouEnAttente = -1; mLanAttente = 0.f;
+                    LancerSemis(trou, 0.3f, true); return;
+                }
+                uint8 local[NK_SONGOO_ETAT_TAILLE], attendu[NK_SONGOO_ETAT_TAILLE], ack[NK_SONGOO_CONFIRMATION_TAILLE];
+                if (!NkSongooEncoderEtat(mPartie, local, sizeof local) || !NkSongooEncoderEtat(mSessionLocal->Partie(), attendu, sizeof attendu)
+                    || std::memcmp(local, attendu, sizeof local) != 0 || !mSessionLocal->Recevoir(message, taille, ack, sizeof ack)) {
+                    EchecReseau("Coup adverse invalide ou desynchronise"); return;
+                }
+                if (!mTransportLocal->Envoyer(ack, sizeof ack)) { EchecReseau("Confirmation impossible"); return; }
+                LancerSemis(message[10], 0.3f, false);
+            }
+
             // - tick
+            void NkSongooJeu::MajCalculIA(bool autorise) {
+                if (mCalculLance) {
+                    bool identique = mPositionIA.Trait() == mPartie.Trait()
+                        && mPositionIA.EstFinie() == mPartie.EstFinie()
+                        && mPositionIA.Gain(NkSongooJoueur::NK_J1) == mPartie.Gain(NkSongooJoueur::NK_J1)
+                        && mPositionIA.Gain(NkSongooJoueur::NK_J2) == mPartie.Gain(NkSongooJoueur::NK_J2);
+                    for (int32 i = 0; i < NK_SONGOO_TROUS; ++i)
+                        if (mPositionIA.Graines(i) != mPartie.Graines(i)) identique = false;
+                    if (!autorise || !identique) mCalculPerime = true;
+                    if (mCalculPerime) (void)mCalculIA.DemanderAnnulation();
+                    NkSongooEtatCalcul etat;
+                    if (!mCalculIA.Lire(etat)) return;
+                    mAnalyseIA = etat;
+                    if (!etat.termine) return;
+                    if (!mCalculIA.RecupererFil()) return;
+                    mCalculLance = false;
+                    if (!mCalculPerime && !etat.annule && autorise && mPartie.CoupLegal(etat.coup)) {
+                        LancerSemis(etat.coup, 0.5f, false);
+                        Message("L'IA joue");
+                    }
+                    mAnalyseIA = NkSongooEtatCalcul{};
+                    return;
+                }
+                if (!autorise) return;
+                int32 niveau = mAventureActive ? NkSongooAventure::NiveauIA(mNiveauAventure) : mOpt.niveauIA;
+                if (mAventureActive) niveau = niveau <= 1 ? 1 : niveau <= 3 ? 2 : 3;
+                if (niveau < 1) niveau = 1;
+                if (niveau > 3) niveau = 3;
+                const uint32 durees[] = {300u, 800u, 1500u};
+                mGraineIA = mGraineIA * 1664525u + 1013904223u;
+                mPositionIA = mPartie;
+                mCalculPerime = false;
+                mAnalyseIA = NkSongooEtatCalcul{};
+                mCalculLance = mCalculIA.Demarrer(mPositionIA, mGraineIA | 1u, durees[niveau - 1]);
+                if (mCalculLance) Message("L'IA réfléchit...");
+                else Message("Calcul de l'IA indisponible", true);
+            }
+
             void NkSongooJeu::OnTick(float32 dt) {
                 if (dt > 0.1f) { dt = 0.1f; }
                 mTemps += dt;
@@ -847,7 +990,31 @@ namespace nkentseu {
                 // Maintient le logo pendant le chargement lent ; entree et sortie restent fluides.
                 if (!mAppEnPause && !mIntroSautee && mTempsIntro < 3.8f &&
                     (mTempsIntro < 1.65f || mChargementFini)) mTempsIntro += dt;
-                if (!mChargementFini || (!mIntroSautee && mTempsIntro < 3.8f) || mAppEnPause) return;
+                if (!mChargementFini || (!mIntroSautee && mTempsIntro < 3.8f) || mAppEnPause) {
+                    MajCalculIA(false);
+                    return;
+                }
+                if (mLanDemande) {
+                    const int demande = mLanDemande; mLanDemande = 0;
+                    mDecouverteLocale.reset(); mLanRechercheActive = false;
+                    mLanJoueur = demande == 1 ? NkSongooJoueur::NK_J1 : NkSongooJoueur::NK_J2;
+                    mSessionLocal.reset(new NkSongooSessionLocal(mLanJoueur));
+                    mTransportLocal.reset(new NkSongooTransportLocal());
+                    mLanActif = true; mLanErreur = false; mLanConnecte = false; mLanAttente = 0.f;
+                    mAventureActive = false; mOpt.mode = NkModeJeu::NK_DUO;
+                    NouvellePartie();
+                    if (!(demande == 1 ? mTransportLocal->Heberger(7777) : mTransportLocal->Rejoindre(mLanAdresse, 7777))) {
+                        EchecReseau("Connexion impossible : retournez au menu");
+                    } else if (demande == 1) {
+                        mDecouverteLocale.reset(new NkSongooDecouverteLocale());
+                        if (!mDecouverteLocale->DemarrerAnnonce()) mDecouverteLocale.reset();
+                        mLanAnnonceTemps = 1.f;
+                        if (!mTransportLocal->AdresseLocale(mLanAdresseLocale, sizeof mLanAdresseLocale))
+                            Copier(mLanAdresseLocale, 64, "indisponible");
+                    }
+                }
+                MajDecouverte(dt);
+                if (mLanActif) MajReseau(dt);
                 if (mHistoireAuto) {
                     // Au premier affichage, meme si l'utilisateur quitte l'histoire avant la fin.
                     MarquerHistoireAffichee();
@@ -861,15 +1028,10 @@ namespace nkentseu {
                 if ((mEcran == NkEcran::NK_PARTIE || mEcran == NkEcran::NK_ENTRAINEMENT)
                     && !mAppEnPause) { MajSemis(dt); }
 
-                // Egalement au retour des options : J2 peut devenir IA en cours de partie.
-                if (mEcran == NkEcran::NK_PARTIE && !mSemis.actif && !mPartie.EstFinie()
+                const bool tourIA = mEcran == NkEcran::NK_PARTIE && !mSemis.actif && !mPartie.EstFinie()
                     && !mAppEnPause && (mAventureActive || mOpt.mode == NkModeJeu::NK_CONTRE_IA)
-                    && mPartie.Trait() == NkSongooJoueur::NK_J2) {
-                    mGraineIA = mGraineIA * 1664525u + 1013904223u;
-                    const int32 coup = mPartie.CoupIAProfondeur(NkSongooJoueur::NK_J2,
-                        mAventureActive ? NkSongooAventure::NiveauIA(mNiveauAventure) : mOpt.niveauIA, mGraineIA | 1u);
-                    if (coup >= 0) { LancerSemis(coup, 0.5f, false); Message("L'IA réfléchit..."); }
-                }
+                    && mPartie.Trait() == NkSongooJoueur::NK_J2;
+                MajCalculIA(tourIA);
 
                 if (mEcran == NkEcran::NK_HISTOIRE) {
                     mHisT += dt;
@@ -972,6 +1134,7 @@ namespace nkentseu {
                 }
                 if (touche != NkKey::NK_ESCAPE) { return false; }
                 switch (mEcran) {
+                    case NkEcran::NK_RESEAU: AllerA(NkEcran::NK_OPTIONS); return true;
                     case NkEcran::NK_HISTOIRE: PageSuivanteHistoire(); return true;
                     case NkEcran::NK_CREDITS:
                     case NkEcran::NK_OPTIONS:  AllerA(mEcranPrec); return true;
@@ -986,6 +1149,18 @@ namespace nkentseu {
             }
 
             void NkSongooJeu::ActionBouton(int32 id) {
+                if (mEcran == NkEcran::NK_RESEAU && id >= B_LAN_PARTIE_0 && id <= B_LAN_PARTIE_3) {
+                    const int index = id - B_LAN_PARTIE_0;
+                    if (mLanParties[index][0] && mTemps - mLanVues[index] < 5.f) {
+                        Copier(mLanAdresse, 64, mLanParties[index]); mLanDemande = 2;
+                    }
+                    return;
+                }
+                if (mEcran == NkEcran::NK_RESEAU && id >= B_LAN_0 && id <= B_LAN_9) {
+                    const usize n = std::strlen(mLanAdresse);
+                    if (n < 15) { mLanAdresse[n] = static_cast<char>('0' + id - B_LAN_0); mLanAdresse[n + 1] = 0; }
+                    mLanStatut[0] = 0; return;
+                }
                 if (id >= 1000 && id < 1100 && mEcran == NkEcran::NK_AVENTURE) {
                     const int32 niveau = id - 999;
                     if (niveau <= mAventure.DernierDebloque()) {
@@ -994,6 +1169,38 @@ namespace nkentseu {
                     return;
                 }
                 switch (id) {
+                    case B_LAN_MENU: {
+                        mLanStatut[0] = 0; mLanManuel = false;
+                        for (int i = 0; i < 4; ++i) { mLanParties[i][0] = 0; mLanVues[i] = 0.f; }
+                        mDecouverteLocale.reset(new NkSongooDecouverteLocale());
+                        mLanRechercheActive = mDecouverteLocale->DemarrerRecherche();
+                        if (!mLanRechercheActive) Copier(mLanStatut, 96, "Recherche indisponible ; saisie manuelle possible.");
+                        AllerA(NkEcran::NK_RESEAU); break;
+                    }
+                    case B_LAN_RETOUR: AllerA(NkEcran::NK_OPTIONS); break;
+                    case B_LAN_MANUEL: mLanManuel = !mLanManuel; break;
+                    case B_LAN_CREER: mLanDemande = 1; break;
+                    case B_LAN_JOINDRE: {
+                        int octets = 0, chiffres = 0, valeur = 0; bool valide = true;
+                        for (const char *p = mLanAdresse; *p && valide; ++p) {
+                            if (*p >= '0' && *p <= '9') { valeur = valeur * 10 + (*p - '0'); ++chiffres; if (valeur > 255 || chiffres > 3) valide = false; }
+                            else if (*p == '.' && chiffres) { ++octets; chiffres = 0; valeur = 0; }
+                            else valide = false;
+                        }
+                        valide = valide && octets == 3 && chiffres > 0;
+                        if (valide) { mLanDemande = 2; mLanStatut[0] = 0; }
+                        else Copier(mLanStatut, 96, "Adresse IPv4 invalide : utilisez quatre nombres de 0 a 255.");
+                        break;
+                    }
+                    case B_LAN_POINT: {
+                        const usize n = std::strlen(mLanAdresse);
+                        if (n > 0 && n < 15 && mLanAdresse[n-1] != '.') { mLanAdresse[n] = '.'; mLanAdresse[n+1] = 0; }
+                        mLanStatut[0] = 0; break;
+                    }
+                    case B_LAN_EFFACER: {
+                        const usize n = std::strlen(mLanAdresse); if (n) mLanAdresse[n-1] = 0;
+                        mLanStatut[0] = 0; break;
+                    }
                     case B_NOUVELLE: mAventureActive = false; NouvellePartie(); break;
                     case B_AVENTURE: mPageAventure = (mAventure.DernierDebloque()-1)/10; AllerA(NkEcran::NK_AVENTURE); break;
                     case B_PAGE_PRECEDENTE: if (mPageAventure > 0) --mPageAventure; break;
@@ -1003,7 +1210,7 @@ namespace nkentseu {
                     case B_DEMANDER_RECOMMENCER: AllerA(NkEcran::NK_CONFIRM_RECOMMENCER); break;
                     case B_CONFIRMER_RECOMMENCER: NouvellePartie(); break;
                     case B_GARDER_PARTIE: AllerA(NkEcran::NK_OPTIONS); break;
-                    case B_REJOUER:  NouvellePartie(); break;
+                    case B_REJOUER:  if (mLanActif) AllerA(NkEcran::NK_MENU); else NouvellePartie(); break;
                     case B_HISTOIRE: AllerA(NkEcran::NK_HISTOIRE); break;
                     case B_OPTIONS:  mEcranPrec = mEcran; AllerA(NkEcran::NK_OPTIONS); break;
                     case B_CREDITS:  mEcranPrec = mEcran; AllerA(NkEcran::NK_CREDITS); break;
@@ -1026,7 +1233,7 @@ namespace nkentseu {
                         if (!mSemis.actif && !mPartie.EstFinie()) MessageTour();
                         break;
                     case B_IA_MOINS: if (mOpt.niveauIA > 1) { --mOpt.niveauIA; } break;
-                    case B_IA_PLUS:  if (mOpt.niveauIA < 5) { ++mOpt.niveauIA; } break;
+                    case B_IA_PLUS:  if (mOpt.niveauIA < 3) { ++mOpt.niveauIA; } break;
                     case B_PLEIN_ECRAN: FixerPleinEcran(!mPleinEcran); break;
                     case B_QUITTER:  Quit(); break;
                     case B_ENTRAINEMENT: EntrerEntrainement(); break;
@@ -1318,6 +1525,7 @@ namespace nkentseu {
                 switch (mEcran) {
                     case NkEcran::NK_HISTOIRE: break;
                     case NkEcran::NK_MENU:     DessinerMenu(dl);     break;
+                    case NkEcran::NK_RESEAU:   DessinerReseau(dl);   break;
                     case NkEcran::NK_PARTIE:   DessinerPartie(dl);   break;
                     case NkEcran::NK_FIN:      DessinerFin(dl);      break;
                     case NkEcran::NK_CREDITS:  DessinerCredits(dl);  break;
@@ -1531,6 +1739,43 @@ namespace nkentseu {
                 if (kBureau) { DessinerBoutonImage(dl, B_QUITTER, cx, 770.f, largeurMenu(mUi[U_M_QUITTER]), mUi[U_M_QUITTER]); }
             }
 
+            void NkSongooJeu::DessinerReseau(NkGuiDrawList &dl) {
+                DessinerImageCouvrir(dl, mFondMenu, Rc{0.f, 0.f, kLogW, kLogH});
+                DessinerRempli(dl, Rc{100.f, 65.f, 1400.f, 770.f}, NkCoul{25, 15, 8, 235}, 16.f);
+                DessinerTexteCentre(dl, 2, Rc{250.f, 90.f, 1100.f, 65.f}, "Jouer en reseau local", theme::orPur);
+                DessinerTexteCentre(dl, 1, Rc{220.f, 160.f, 1160.f, 50.f}, "Connectez les deux appareils au meme reseau.", theme::blancChaud);
+                DessinerRempli(dl, Rc{160.f, 245.f, 565.f, 450.f}, NkCoul{55, 33, 18, 230}, 12.f);
+                DessinerRempli(dl, Rc{775.f, 245.f, 665.f, 450.f}, NkCoul{55, 33, 18, 230}, 12.f);
+                DessinerTexteCentre(dl, 2, Rc{180.f, 275.f, 525.f, 60.f}, "Creer", theme::orPur);
+                DessinerTexteCentre(dl, 1, Rc{195.f, 350.f, 495.f, 65.f}, "Invitez un autre joueur a vous rejoindre.", theme::blancChaud);
+                DessinerBouton(dl, B_LAN_CREER, Rc{220.f, 470.f, 445.f, 75.f}, "Creer une partie");
+                DessinerTexteCentre(dl, 2, Rc{805.f, 270.f, 605.f, 60.f}, "Rejoindre", theme::orPur);
+                if (!mLanManuel) {
+                    DessinerTexteCentre(dl, 0, Rc{805.f, 335.f, 605.f, 35.f}, "Parties disponibles sur le reseau", theme::blancChaud);
+                    int visible = 0;
+                    for (int i = 0; i < 4; ++i) {
+                        if (!mLanParties[i][0] || mTemps - mLanVues[i] >= 5.f) continue;
+                        char nombre[8], label[40]; EntierTexte(i + 1, nombre, 8); Assembler(label, 40, "Rejoindre la partie ", nombre);
+                        DessinerBouton(dl, B_LAN_PARTIE_0 + i, Rc{840.f, 375.f + visible * 55.f, 540.f, 48.f}, label); ++visible;
+                    }
+                    if (!visible) DessinerTexteCentre(dl, 0, Rc{830.f, 390.f, 550.f, 55.f}, "Recherche en cours...", theme::grisDoux);
+                    DessinerBouton(dl, B_LAN_MANUEL, Rc{840.f, 610.f, 540.f, 55.f}, "Saisir une adresse manuellement");
+                } else {
+                    DessinerRempli(dl, Rc{845.f, 342.f, 530.f, 50.f}, NkCoul{0,0,0,170}, 6.f);
+                    DessinerTexteCentre(dl, 1, Rc{845.f, 342.f, 530.f, 50.f}, mLanAdresse[0] ? mLanAdresse : "Adresse de l'hote", theme::blancChaud);
+                    for (int i = 0; i < 10; ++i) {
+                        char chiffre[2] = {static_cast<char>('0' + i), 0};
+                        DessinerBouton(dl, B_LAN_0 + i, Rc{845.f + (i % 5) * 105.f, 405.f + (i / 5) * 55.f, 90.f, 48.f}, chiffre);
+                    }
+                    DessinerBouton(dl, B_LAN_POINT, Rc{845.f, 520.f, 140.f, 48.f}, ".");
+                    DessinerBouton(dl, B_LAN_EFFACER, Rc{1000.f, 520.f, 375.f, 48.f}, "Effacer dernier");
+                    DessinerBouton(dl, B_LAN_JOINDRE, Rc{845.f, 577.f, 260.f, 56.f}, "Rejoindre");
+                    DessinerBouton(dl, B_LAN_MANUEL, Rc{1115.f, 577.f, 260.f, 56.f}, "Recherche auto");
+                }
+                if (mLanStatut[0]) DessinerTexteCentre(dl, 0, Rc{300.f, 710.f, 1000.f, 35.f}, mLanStatut, theme::orange);
+                DessinerBouton(dl, B_LAN_RETOUR, Rc{650.f, 760.f, 300.f, 62.f}, "Retour aux options");
+            }
+
             void NkSongooJeu::DessinerPlateau(NkGuiDrawList &dl) {
                 const Rc zone{50.f, 225.f, 1500.f, 551.f};
                 DessinerImage(dl, mFondPlateau, zone);
@@ -1552,6 +1797,7 @@ namespace nkentseu {
                 const bool iaAuTrait = (mAventureActive || mOpt.mode == NkModeJeu::NK_CONTRE_IA)
                                      && mPartie.Trait() == NkSongooJoueur::NK_J2;
                 if (!mTutoActif && mEcran == NkEcran::NK_PARTIE && !mSemis.actif && !iaAuTrait
+                    && (!mLanActif || (!mLanErreur && mLanConnecte && mSessionLocal && !mSessionLocal->EnAttente() && mPartie.Trait() == mLanJoueur))
                     && mPartie.CoupLegal(idx)) {
                     float32 cx, cy; VersEcran(r.x + r.w*0.5f, r.y + r.h*0.5f, cx, cy);
                     const NkCoul &col = mPartie.Trait() == NkSongooJoueur::NK_J1 ? theme::orPur : theme::texteJ2;
@@ -1562,6 +1808,19 @@ namespace nkentseu {
                 DessinerRempli(dl, badge, NkCoul{10, 7, 4, 225}, 7.f);
                 char nombre[8]; EntierTexte(n, nombre, 8);
                 DessinerTexteCentre(dl, 0, badge, nombre, theme::blancChaud);
+                if (mEcran == NkEcran::NK_PARTIE && mCalculLance && !mCalculPerime && mAnalyseIA.actif
+                    && mAnalyseIA.analyse[idx].trou == idx) {
+                    const NkSongooAnalyseCoup &a = mAnalyseIA.analyse[idx];
+                    char valeur[16] = "--";
+                    if (a.visites) {
+                        char pourcentage[8];
+                        EntierTexte(static_cast<int32>(a.score * 100.0 + 0.5), pourcentage, 8);
+                        Assembler(valeur, 16, pourcentage, "%");
+                    }
+                    const Rc estimation{r.x + 8.f, r.y + r.h - 34.f, r.w - 16.f, 30.f};
+                    DessinerRempli(dl, estimation, NkCoul{10, 7, 4, 225}, 6.f);
+                    DessinerTexteCentre(dl, 0, estimation, valeur, theme::orPur);
+                }
             }
 
             void NkSongooJeu::DessinerMain(NkGuiDrawList &dl) {
@@ -1604,6 +1863,10 @@ namespace nkentseu {
             void NkSongooJeu::DessinerPartie(NkGuiDrawList &dl) {
                 DessinerImage(dl, mUi[U_FOND_PARTIE], Rc{0.f, 0.f, kLogW, kLogH});
                 DessinerPlateau(dl);
+                if (mLanActif && mLanJoueur == NkSongooJoueur::NK_J1 && mLanAdresseLocale[0]) {
+                    char adresse[96]; Assembler(adresse, 96, "Adresse hote : ", mLanAdresseLocale);
+                    DessinerTexteCentre(dl, 0, Rc{450.f, 202.f, 700.f, 25.f}, adresse, theme::blancChaud);
+                }
                 DessinerMain(dl);
                 DessinerPanneauJoueur(dl, Rc{50.f, 52.f, 510.f, 140.f}, NkSongooJoueur::NK_J1);
                 DessinerPanneauJoueur(dl, Rc{1040.f, 52.f, 510.f, 140.f}, NkSongooJoueur::NK_J2);
@@ -1635,7 +1898,7 @@ namespace nkentseu {
                     DessinerTexte(dl, 0, 330.f, 838.f, horloge, theme::blancChaud);
                 }
                 DessinerBoutonImage(dl, B_MENU,    1010.f, 838.f, 210.f, mUi[U_B_MENU]);
-                DessinerBoutonImage(dl, B_OPTIONS, 1230.f, 838.f, 210.f, mUi[U_B_OPTIONS]);
+                if (!mLanActif) DessinerBoutonImage(dl, B_OPTIONS, 1230.f, 838.f, 210.f, mUi[U_B_OPTIONS]);
                 DessinerBoutonImage(dl, B_CREDITS, 1450.f, 838.f, 210.f, mUi[U_B_CREDITS]);
                 if (mBas && mCibleTrou >= 0 && mCibleTrou < NK_SONGOO_TROUS && mBasT >= kAppuiLong) {
                     char num[8]; EntierTexte(mPartie.Graines(mCibleTrou), num, 8);
@@ -1703,44 +1966,41 @@ namespace nkentseu {
             void NkSongooJeu::DessinerOptions(NkGuiDrawList &dl) {
                 DessinerImageCouvrir(dl, mUi[U_FOND_PARTIE], Rc{0.f,0.f,kLogW,kLogH});
                 DessinerRempli(dl, Rc{0.f,0.f,kLogW,kLogH}, NkCoul{8,5,2,225});
-                DessinerRempli(dl, Rc{390.f,130.f,820.f,710.f}, NkCoul{24,14,8,225}, 16.f);
-                DessinerContour(dl, Rc{390.f,130.f,820.f,710.f}, NkAvecAlpha(theme::orChaud,0.65f), 2.f);
                 DessinerBandeauKente(dl, 0.f, 12.f);
-                DessinerTexteCentre(dl, 3, Rc{0.f, 24.f, kLogW, 110.f}, "OPTIONS", theme::texteTitre);
-                DessinerInterrupteur(dl, B_MUSIQUE, Rc{450.f, 145.f, 320.f, 50.f}, "Musique", mOpt.musique);
-                DessinerInterrupteur(dl, B_SONS, Rc{830.f, 145.f, 320.f, 50.f}, "Effets", mOpt.sons);
-                DessinerInterrupteur(dl, B_VOIX, Rc{450.f, 205.f, 320.f, 50.f}, "Voix", mOpt.voix);
-                DessinerInterrupteur(dl, B_TAMBOUR, Rc{830.f, 205.f, 320.f, 50.f}, "Tambour", mOpt.tambour);
-                if (kBureau) DessinerInterrupteur(dl, B_PLEIN_ECRAN, Rc{450.f, 265.f, 700.f, 50.f}, "Plein écran", mPleinEcran);
-                DessinerCurseur(dl, 0, Rc{450.f, 315.f, 700.f, 60.f}, "Volume musique", mOpt.volMusique);
-                DessinerCurseur(dl, 1, Rc{450.f, 378.f, 700.f, 60.f}, "Volume effets", mOpt.volSons);
-                DessinerCurseur(dl, 2, Rc{450.f, 441.f, 700.f, 60.f}, "Volume voix", mOpt.volVoix);
-
+                DessinerTexteCentre(dl, 3, Rc{0.f, 20.f, kLogW, 100.f}, "OPTIONS", theme::texteTitre);
+                const Rc gauche{80.f, 135.f, 690.f, 620.f}, droite{830.f, 135.f, 690.f, 620.f};
+                DessinerRempli(dl, gauche, NkCoul{24,14,8,235}, 16.f); DessinerContour(dl, gauche, NkAvecAlpha(theme::orChaud,0.65f), 2.f);
+                DessinerRempli(dl, droite, NkCoul{24,14,8,235}, 16.f); DessinerContour(dl, droite, NkAvecAlpha(theme::orChaud,0.65f), 2.f);
+                DessinerTexte(dl, 2, 130.f, 160.f, "Son et affichage", theme::orPur);
+                DessinerInterrupteur(dl, B_MUSIQUE, Rc{130.f, 225.f, 280.f, 50.f}, "Musique", mOpt.musique);
+                DessinerInterrupteur(dl, B_SONS, Rc{435.f, 225.f, 280.f, 50.f}, "Effets", mOpt.sons);
+                DessinerInterrupteur(dl, B_VOIX, Rc{130.f, 280.f, 280.f, 50.f}, "Voix", mOpt.voix);
+                DessinerInterrupteur(dl, B_TAMBOUR, Rc{435.f, 280.f, 280.f, 50.f}, "Tambour", mOpt.tambour);
+                if (kBureau) DessinerInterrupteur(dl, B_PLEIN_ECRAN, Rc{130.f, 335.f, 580.f, 50.f}, "Plein ecran", mPleinEcran);
+                DessinerCurseur(dl, 0, Rc{130.f, 395.f, 580.f, 60.f}, "Volume musique", mOpt.volMusique);
+                DessinerCurseur(dl, 1, Rc{130.f, 478.f, 580.f, 60.f}, "Volume effets", mOpt.volSons);
+                DessinerCurseur(dl, 2, Rc{130.f, 561.f, 580.f, 60.f}, "Volume voix", mOpt.volVoix);
                 const bool enPartie = mEcranPrec == NkEcran::NK_PARTIE;
+                DessinerTexte(dl, 2, 880.f, 160.f, "Partie", theme::orPur);
                 if (mAventureActive && enPartie) {
-                    DessinerTexteCentre(dl, 1, Rc{450.f, 520.f, 700.f, 45.f},
-                                       "Aventure : adversaire et difficulté imposés", theme::orPur);
+                    DessinerTexteCentre(dl, 1, Rc{880.f, 230.f, 580.f, 60.f}, "Difficulte imposee par l'aventure", theme::orPur);
                 } else {
-                    DessinerTexte(dl, 1, 450.f, 520.f, "Mode de jeu", theme::orange);
                     const bool duo = mOpt.mode == NkModeJeu::NK_DUO;
-                    DessinerBouton(dl, B_MODE_DUO, Rc{450.f, 560.f, 330.f, 64.f}, duo ? "J1 vs J2 • actif" : "J1 vs J2", duo ? &theme::ok : nullptr);
-                    DessinerBouton(dl, B_MODE_IA,  Rc{820.f, 560.f, 330.f, 64.f}, !duo ? "J1 vs IA • actif" : "J1 vs IA", !duo ? &theme::modeIA : nullptr);
+                    DessinerBouton(dl, B_MODE_DUO, Rc{880.f, 235.f, 275.f, 64.f}, duo ? "J1 vs J2 actif" : "J1 vs J2", duo ? &theme::ok : nullptr);
+                    DessinerBouton(dl, B_MODE_IA, Rc{1180.f, 235.f, 275.f, 64.f}, !duo ? "J1 vs IA actif" : "J1 vs IA", !duo ? &theme::modeIA : nullptr);
                     if (!duo) {
-                        static const char *kNiveauxIA[5] = {"Facile", "Intermédiaire", "Avancé", "Difficile", "Expert"};
-                        DessinerBouton(dl, B_IA_MOINS, Rc{450.f, 650.f, 150.f, 64.f}, "-");
-                        DessinerTexteCentre(dl, 1, Rc{610.f, 650.f, 380.f, 64.f}, kNiveauxIA[mOpt.niveauIA - 1], theme::blancChaud);
-                        DessinerBouton(dl, B_IA_PLUS, Rc{1000.f, 650.f, 150.f, 64.f}, "+");
+                        static const char *kNiveauxIA[3] = {"Facile", "Moyen", "Fort"};
+                        DessinerBouton(dl, B_IA_MOINS, Rc{880.f, 320.f, 110.f, 58.f}, "-");
+                        DessinerTexteCentre(dl, 1, Rc{1000.f, 320.f, 335.f, 58.f}, kNiveauxIA[mOpt.niveauIA - 1], theme::blancChaud);
+                        DessinerBouton(dl, B_IA_PLUS, Rc{1345.f, 320.f, 110.f, 58.f}, "+");
                     }
                 }
-                if (enPartie) {
-                    DessinerBouton(dl, B_DEMANDER_RECOMMENCER, Rc{450.f, 760.f, 410.f, 60.f}, "Recommencer la partie");
-                    DessinerBouton(dl, B_RETOUR, Rc{900.f, 760.f, 250.f, 60.f}, "Retour");
-                } else {
-                    // L'entrainement s'ouvre depuis les options, hors partie : il remplace
-                    // une partie en cours, on ne le propose donc pas quand on joue.
-                    DessinerBouton(dl, B_ENTRAINEMENT, Rc{450.f, 755.f, 370.f, 60.f}, "Entraînement");
-                    DessinerBouton(dl, B_RETOUR, Rc{850.f, 755.f, 300.f, 60.f}, "Retour");
-                }
+                DessinerTexte(dl, 1, 880.f, 430.f, "Jouer avec un ami sur le meme reseau", theme::blancChaud);
+                if (!enPartie) DessinerBouton(dl, B_LAN_MENU, Rc{880.f, 480.f, 575.f, 70.f}, "Reseau local");
+                else DessinerTexteCentre(dl, 0, Rc{880.f, 480.f, 575.f, 60.f}, "Retournez au menu pour lancer une partie reseau.", theme::grisDoux);
+                if (enPartie) DessinerBouton(dl, B_DEMANDER_RECOMMENCER, Rc{880.f, 635.f, 575.f, 65.f}, "Recommencer la partie");
+                else DessinerBouton(dl, B_ENTRAINEMENT, Rc{880.f, 635.f, 575.f, 65.f}, "Entrainement");
+                DessinerBouton(dl, B_RETOUR, Rc{600.f, 780.f, 400.f, 65.f}, "Retour");
             }
 
             void NkSongooJeu::DessinerEtoile(NkGuiDrawList &dl, float32 x, float32 y, float32 r, bool active) {

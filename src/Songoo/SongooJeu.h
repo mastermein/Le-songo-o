@@ -11,16 +11,21 @@
 #include "NKContainers/Sequential/NkVector.h"
 #include "NKCore/NkOptional.h"
 #include "Songoo/SongooRegles.h"
+#include "Songoo/SongooCalculIA.h"
 #include "Songoo/SongooAventure.h"
 #include "Songoo/SongooTheme.h"
 #include "Songoo/SongooTuto.h"
 #include "Songoo/SongooHistoire.h"
+#include "Songoo/SongooTransportLocal.h"
+#include "Songoo/SongooDecouverteLocale.h"
+#include "Songoo/SongooSessionLocal.h"
+#include <memory>
 
 namespace nkentseu {
     namespace jeux {
         namespace songoo {
 
-            enum class NkEcran : uint8 { NK_HISTOIRE, NK_MENU, NK_PARTIE, NK_FIN, NK_CREDITS, NK_OPTIONS, NK_AVENTURE, NK_CONFIRM_RECOMMENCER, NK_ENTRAINEMENT };
+            enum class NkEcran : uint8 { NK_HISTOIRE, NK_MENU, NK_PARTIE, NK_FIN, NK_CREDITS, NK_OPTIONS, NK_AVENTURE, NK_CONFIRM_RECOMMENCER, NK_ENTRAINEMENT, NK_RESEAU };
             enum class NkModeJeu : uint8 { NK_DUO, NK_CONTRE_IA };
 
             struct NkOptions {
@@ -32,7 +37,7 @@ namespace nkentseu {
                 float32   volVoix    = 14.f;
                 float32   volSons    = 14.f;
                 NkModeJeu mode       = NkModeJeu::NK_DUO;
-                int32     niveauIA   = 1;     // 1 (facile) a 5 (expert)
+                int32     niveauIA   = 1;
             };
 
             class NkSongooJeu : public renderer::NkCanvasApp {
@@ -65,6 +70,10 @@ namespace nkentseu {
 
                     bool OnGuiInit();
                     void OnTick(float32 deltaTime);
+                    void MajCalculIA(bool autorise);
+                    void MajReseau(float32 dt);
+                    void MajDecouverte(float32 dt);
+                    void EchecReseau(const char *message);
                     void OnDraw(nkgui::NkGuiDrawList &dl);
 
                     void ChargerEtape();
@@ -147,6 +156,7 @@ namespace nkentseu {
                                               const char *texte, const Rc &zone, const NkCoul &couleur,
                                               float32 interligne);
                     void DessinerMenu(nkgui::NkGuiDrawList &dl);
+                    void DessinerReseau(nkgui::NkGuiDrawList &dl);
                     void DessinerPartie(nkgui::NkGuiDrawList &dl);
                     void DessinerPlateau(nkgui::NkGuiDrawList &dl);
                     void DessinerTrou(nkgui::NkGuiDrawList &dl, int32 idx);
@@ -167,6 +177,21 @@ namespace nkentseu {
                     NkEcran       mEcran     = NkEcran::NK_HISTOIRE;
                     NkEcran       mEcranPrec = NkEcran::NK_MENU;
                     NkOptions     mOpt;
+                    std::unique_ptr<NkSongooTransportLocal> mTransportLocal;
+                    std::unique_ptr<NkSongooDecouverteLocale> mDecouverteLocale;
+                    char mLanParties[4][16] = {};
+                    float32 mLanVues[4] = {};
+                    float32 mLanAnnonceTemps = 0.f;
+                    bool mLanManuel = false, mLanRechercheActive = false;
+                    std::unique_ptr<NkSongooSessionLocal> mSessionLocal;
+                    int32 mLanDemande = 0;
+                    char mLanAdresse[64] = {};
+                    char mLanAdresseLocale[64] = {};
+                    char mLanStatut[96] = {};
+                    bool mLanActif = false, mLanErreur = false, mLanConnecte = false;
+                    float32 mLanAttente = 0.f;
+                    int32 mLanTrouEnAttente = -1;
+                    NkSongooJoueur mLanJoueur = NkSongooJoueur::NK_J1;
                     NkSongooPartie mPartie;
                     NkSongooPartie mAvantTour;
                     bool mPeutAnnuler = false;
@@ -182,6 +207,11 @@ namespace nkentseu {
                     bool          mMsgAlerte = false;
                     float32       mTemps = 0.f;
                     uint32        mGraineIA = 0x51A7u;
+                    NkSongooCalculIA mCalculIA;
+                    NkSongooEtatCalcul mAnalyseIA;
+                    NkSongooPartie mPositionIA;
+                    bool mCalculLance = false;
+                    bool mCalculPerime = false;
 
                     bool          mPleinEcran = false;
 
