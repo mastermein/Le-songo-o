@@ -7,7 +7,7 @@ if errorlevel 1 (
   exit /b 1
 )
 set ECHECS=0
-for %%P in (TestRegles TestScenario TestParties) do (
+for %%P in (TestRegles TestScenario TestParties TestSauvegarde) do (
   echo ===== %%P =====
   Build\Bin\Release-Windows\%%P\%%P.exe
   if errorlevel 1 set ECHECS=1

@@ -27,3 +27,17 @@
 
 **La raison.** Semer devient une simple boucle sur un cercle, et le grand semis (qui dépasse 14 graines) n'est qu'un cas de plus. Le tableau a une taille fixe : pas d'allocation, donc pas de fuite de mémoire, et pas besoin de bibliothèque standard. Le code de `regles/` n'inclut que ses propres fichiers.
 
+## Décision n° 3 : comment ne pas perdre la partie si le jeu est fermé brutalement ?
+*Rédigée le 27 décembre 2026 (semaine 4).*
+
+**Le problème.** Si le jeu s'arrête pendant qu'il écrit la sauvegarde (coupure de courant, fenêtre fermée de force), le fichier peut rester à moitié écrit. Le joueur risque de perdre toute sa partie, ou de reprendre une partie fausse.
+
+**Option A : un seul fichier, réécrit à chaque coup.** Simple, mais une panne au mauvais moment abîme le seul fichier : tout est perdu, et rien n'indique que le fichier est abîmé.
+
+**Option B : deux emplacements écrits à tour de rôle, avec une somme de contrôle.** À chaque coup on écrit dans l'autre emplacement que la fois d'avant. Chaque fichier se termine par une somme de contrôle (CRC-32) : au chargement, on ignore tout fichier dont la somme ne correspond pas, et on prend le plus récent des deux qui sont valides.
+
+**Le choix.** Option B.
+
+**La raison.** Avec deux emplacements, une panne ne peut abîmer que celui qu'on était en train d'écrire : l'autre contient la partie d'avant, donc on perd au plus le dernier coup, ce qui est ce que demande le sujet. Le prix est faible : 34 octets par emplacement. La somme de contrôle évite de charger une partie fausse. Nous l'avons vérifié par un test qui simule l'arrêt à chacun des 35 points possibles de l'écriture, pour deux façons de mal finir (fichier coupé et fichier à moitié écrasé), sur 30 parties : on retrouve toujours soit la partie d'avant le dernier coup, soit celle d'après, jamais un mélange.
+
+
